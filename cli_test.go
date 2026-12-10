@@ -87,3 +87,76 @@ func TestVersionBinary(t *testing.T) {
 		})
 	}
 }
+
+func TestExcludeSudoBinary(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "cmdfreq")
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	history := filepath.Join(t.TempDir(), "history")
+	if err := os.WriteFile(history, []byte("git status\nsudo -u root git pull\nsudo git pull\nls\nsudo -v\ns git pull\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shell := filepath.Join(t.TempDir(), "shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nprintf \"alias s='sudo'\\n\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	type testCase struct {
+		name    string
+		args    []string
+		want    map[string]string
+		absent  []string
+		message string
+		fail    bool
+	}
+	tests := []testCase{
+		{name: "default", want: map[string]string{"git": "1", "sudo": "3", "ls": "1"}},
+		{name: "disabled", args: []string{"--exclude-sudo=false"}, want: map[string]string{"sudo": "3"}},
+		{name: "enabled", args: []string{"--exclude-sudo"}, want: map[string]string{"git": "3", "ls": "1"}, absent: []string{"sudo"}},
+		{name: "arguments", args: []string{"--exclude-sudo", "git"}, want: map[string]string{"pull": "2", "status": "1"}},
+		{name: "limit", args: []string{"--exclude-sudo", "-n", "1"}, want: map[string]string{"git": "3"}, absent: []string{"ls"}},
+		{name: "aliases", args: []string{"--resolve-aliases", "--exclude-sudo"}, want: map[string]string{"git": "4"}},
+		{name: "help", args: []string{"--help"}, message: "[--exclude-sudo]"},
+		{name: "usage error", args: []string{"--exclude-sudo", "git", "extra"}, message: "[--exclude-sudo]", fail: true},
+	}
+	for _, mode := range []string{"--update", "-u", "--version", "-v"} {
+		for _, flag := range []string{"--exclude-sudo", "--exclude-sudo=false"} {
+			tests = append(tests, testCase{
+				name: mode + flag, args: []string{mode, flag}, message: "cannot be combined with history flags", fail: true,
+			})
+		}
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(binary, tt.args...)
+			cmd.Env = append(cleanEnvironment("HISTFILE", "SHELL"), "HISTFILE="+history, "SHELL="+shell)
+			output, err := cmd.CombinedOutput()
+			if (err != nil) != tt.fail {
+				t.Fatalf("error=%v output=%s", err, output)
+			}
+			plain := stripANSI(string(output))
+			if tt.message != "" && !strings.Contains(plain, tt.message) {
+				t.Fatalf("missing %q in %s", tt.message, plain)
+			}
+			counts := map[string]string{}
+			for _, line := range strings.Split(plain, "\n") {
+				fields := strings.Fields(line)
+				for i, field := range fields {
+					if strings.HasPrefix(field, "#") && i+2 < len(fields) {
+						counts[fields[i+1]] = fields[len(fields)-1]
+					}
+				}
+			}
+			for command, want := range tt.want {
+				if counts[command] != want {
+					t.Errorf("%s count=%q, want %s\n%s", command, counts[command], want, plain)
+				}
+			}
+			for _, command := range tt.absent {
+				if _, ok := counts[command]; ok {
+					t.Errorf("unexpected %s in %s", command, plain)
+				}
+			}
+		})
+	}
+}

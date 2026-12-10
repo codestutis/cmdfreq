@@ -136,12 +136,12 @@ func renderBar(i int, cmd CommandFreq, maxCount int) string {
 		width = 1
 	}
 	t := getTheme(i)
-	medal := t.medal + " "
 	rank := dim(fmt.Sprintf("#%-2d", i+1))
 	label := padRight(bold(fg(t.labelColor, cmd.Command)), 16)
 	bar := bg(t.barColor, strings.Repeat(" ", width))
 	count := dim(fmt.Sprintf(" %d", cmd.Count))
-	return fmt.Sprintf("  %s %s %s%s%s", medal, rank, label, bar, count)
+	// A tab stop keeps ranks aligned across terminals with different emoji widths.
+	return fmt.Sprintf("  %s\t%s %s%s%s", t.medal, rank, label, bar, count)
 }
 
 func printSummary(ranked []CommandFreq, topN int) {
@@ -191,7 +191,7 @@ func maintenanceMode(fs *flag.FlagSet, updating, showingVersion bool) (string, e
 	}
 	conflict := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "n" || f.Name == "resolve-aliases" {
+		if f.Name == "n" || f.Name == "resolve-aliases" || f.Name == "exclude-sudo" {
 			conflict = true
 		}
 	})
@@ -215,6 +215,7 @@ func maintenanceMode(fs *flag.FlagSet, updating, showingVersion bool) (string, e
 
 func main() {
 	topN := flag.Int("n", defaultTopN, "number of results to show")
+	excludeSudo := flag.Bool("exclude-sudo", false, "count commands run with sudo as the underlying commands")
 	resolveAliases := flag.Bool("resolve-aliases", false, "resolve aliases using the configured shell")
 	var updating, showingVersion bool
 	flag.BoolVar(&updating, "update", false, "update to latest or a specified release")
@@ -222,7 +223,7 @@ func main() {
 	flag.BoolVar(&showingVersion, "version", false, "print the running version")
 	flag.BoolVar(&showingVersion, "v", false, "alias for --version")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: cmdfreq [-n count] [--resolve-aliases] [<command>]\n       cmdfreq --update|-u [version]\n       cmdfreq --version|-v\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: cmdfreq [-n count] [--resolve-aliases] [--exclude-sudo] [<command>]\n       cmdfreq --update|-u [version]\n       cmdfreq --version|-v\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -262,7 +263,7 @@ func main() {
 
 	cmdArgs := flag.Args()
 	if len(cmdArgs) > 1 {
-		log.Fatalf("too many arguments\nUsage: cmdfreq [-n count] [<command>]")
+		log.Fatalf("too many arguments\nUsage: cmdfreq [-n count] [--resolve-aliases] [--exclude-sudo] [<command>]")
 	}
 
 	histFile := mustGetHistoryFile()
@@ -277,7 +278,7 @@ func main() {
 		aliases = loadedAliases
 	}
 
-	entries, err := histparse.ParseHistoryWithAliases(histFile, aliases)
+	entries, err := histparse.ParseHistoryWithOptions(histFile, histparse.Options{Aliases: aliases, ExcludeSudo: *excludeSudo})
 	if err != nil {
 		log.Fatal(err)
 	}
