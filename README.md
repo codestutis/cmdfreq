@@ -47,14 +47,36 @@ binaries that include the updater can replace themselves with a release binary.
 ## Usage
 
 ```sh
-cmdfreq [-n count] [--resolve-aliases] [<command>]
+cmdfreq [-n count] [--resolve-aliases] [--exclude-sudo] [<command>]
 ```
 
 - Displays your top 20 most-used commands by default, ranked by frequency.
 - Use `-n` to choose how many results to show.
 - Use `--resolve-aliases` to count aliases as the commands they expand to.
+- Use `--exclude-sudo` to count `sudo git pull` as `git pull`. Commands without sudo still count, and the flag is off by default.
 - `cmdfreq git` shows the most-used arguments to `git`.
 - `cmdfreq -n 10 git` shows the top 10 most-used arguments to `git`.
+
+### Counting commands behind sudo
+
+```sh
+cmdfreq --exclude-sudo                # combine direct and sudo command counts
+cmdfreq --exclude-sudo git            # include sudo git arguments in git statistics
+cmdfreq -n 10 --exclude-sudo           # show the top 10 combined commands
+cmdfreq --resolve-aliases --exclude-sudo
+```
+
+For example, `git status` and `sudo -u root git pull` contribute two uses of
+`git`. Sudo options and environment assignments are removed before counting;
+`sudo` itself is not counted. Standalone sudo, maintenance/list/edit actions
+(such as `sudo -v`, `sudo -l git`, and `sudo -e file`), and invocations with
+unknown or incomplete options are skipped.
+
+Aliases that expand to sudo are unwrapped when `--resolve-aliases` is also set.
+Aliases beneath sudo are not expanded. Existing path filtering still applies,
+so `sudo /usr/bin/git` is skipped. Shell command strings are not reparsed:
+`sudo sh -c 'git status'` counts as `sh`. Other wrappers such as `env`, `nice`,
+and `nohup` are unaffected.
 
 ## Updating and version
 

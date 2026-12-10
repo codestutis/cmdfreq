@@ -15,14 +15,25 @@ type CommandEntry struct {
 	Command []string
 }
 
+// Options controls command normalization while parsing history.
+type Options struct {
+	Aliases     map[string]string
+	ExcludeSudo bool
+}
+
 // ParseHistory parses history without expanding aliases.
 func ParseHistory(hist io.Reader) ([]CommandEntry, error) {
-	return ParseHistoryWithAliases(hist, nil)
+	return ParseHistoryWithOptions(hist, Options{})
 }
 
 // ParseHistoryWithAliases parses history and expands command aliases. Each
 // command separated by |, |&, &&, ||, or ; is returned as its own entry.
 func ParseHistoryWithAliases(hist io.Reader, aliases map[string]string) ([]CommandEntry, error) {
+	return ParseHistoryWithOptions(hist, Options{Aliases: aliases})
+}
+
+// ParseHistoryWithOptions parses history with optional aliases and sudo unwrapping.
+func ParseHistoryWithOptions(hist io.Reader, options Options) ([]CommandEntry, error) {
 	var commands []CommandEntry
 
 	scanner := bufio.NewScanner(hist)
@@ -37,7 +48,7 @@ func ParseHistoryWithAliases(hist io.Reader, aliases map[string]string) ([]Comma
 			continue
 		}
 
-		commands = append(commands, parseCommandEntries(currLine, aliases)...)
+		commands = append(commands, parseCommandEntries(currLine, options)...)
 		currLine = nil
 	}
 
@@ -47,14 +58,14 @@ func ParseHistoryWithAliases(hist io.Reader, aliases map[string]string) ([]Comma
 
 	// A final continuation without another physical line is still safe to parse.
 	if len(currLine) > 0 {
-		commands = append(commands, parseCommandEntries(currLine, aliases)...)
+		commands = append(commands, parseCommandEntries(currLine, options)...)
 	}
 
 	return commands, nil
 }
 
 // Extended history format: : <time-stamp>:<duration>;<command>
-func parseCommandEntries(entry []byte, aliases map[string]string) []CommandEntry {
+func parseCommandEntries(entry []byte, options Options) []CommandEntry {
 	s := string(entry)
 	if s == "" {
 		return nil
@@ -69,22 +80,22 @@ func parseCommandEntries(entry []byte, aliases map[string]string) []CommandEntry
 	}
 	s = strings.ReplaceAll(s, "\\\n", " ")
 
-	return parseCommandString(s, aliases)
+	return parseCommandString(s, options)
 }
 
 // parseCommandString parses a command line, counting both the command itself
 // and any commands run inside shell command substitutions.
-func parseCommandString(s string, aliases map[string]string) []CommandEntry {
+func parseCommandString(s string, options Options) []CommandEntry {
 	outer, substitutions := extractCommandSubstitutions(s)
 
 	var entries []CommandEntry
 	for _, substitution := range substitutions {
-		entries = append(entries, parseCommandString(substitution, aliases)...)
+		entries = append(entries, parseCommandString(substitution, options)...)
 	}
-	return append(entries, parseSegments(outer, aliases)...)
+	return append(entries, parseSegments(outer, options)...)
 }
 
-func parseSegments(s string, aliases map[string]string) []CommandEntry {
+func parseSegments(s string, options Options) []CommandEntry {
 	var entries []CommandEntry
 	for _, segment := range splitCommandSegments(s) {
 		args, err := shlex.Split(segment)
@@ -97,8 +108,11 @@ func parseSegments(s string, aliases map[string]string) []CommandEntry {
 			continue
 		}
 
-		args = resolveAlias(args, aliases)
+		args = resolveAlias(args, options.Aliases)
 		args = commandArgs(args)
+		if options.ExcludeSudo {
+			args = unwrapSudo(args)
+		}
 		if len(args) == 0 || strings.Contains(args[0], "/") {
 			continue
 		}

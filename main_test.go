@@ -150,3 +150,33 @@ func TestLoadAliasesErrors(t *testing.T) {
 func TestPrintSummaryAllowsNoCommands(t *testing.T) {
 	printSummary(nil, defaultTopN)
 }
+
+func TestRenderBarAlignsCommandsWithNarrowAndWideMedals(t *testing.T) {
+	for _, medalWidth := range []int{1, 2} {
+		wantColumn := -1
+		for _, rank := range []int{0, 1, 2, 3, 9} {
+			line := stripANSI(renderBar(rank, CommandFreq{Command: "git", Count: 1}, 1))
+			prefix, _, found := strings.Cut(line, "git")
+			if !found {
+				t.Fatalf("command missing from %q", line)
+			}
+			column := 0
+			for _, char := range prefix {
+				switch char {
+				case '\t':
+					column += 8 - column%8
+				case '🥇', '🥈', '🥉':
+					column += medalWidth
+				default:
+					column++
+				}
+			}
+			if wantColumn == -1 {
+				wantColumn = column
+			}
+			if column != wantColumn {
+				t.Errorf("medal width %d, rank %d: command starts at column %d, want %d", medalWidth, rank+1, column, wantColumn)
+			}
+		}
+	}
+}
